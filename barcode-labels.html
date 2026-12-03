@@ -151,20 +151,26 @@
 
   .label { position: relative;   /* anchors the drag handle */
            break-inside: avoid; text-align: center; overflow: hidden; padding: var(--lpad, 1.5mm 2mm);
-           display: flex; flex-direction: column; justify-content: center; align-items: center; }
+           display: flex; flex-direction: column; align-items: center;
+           justify-content: center; justify-content: safe center; }
   .txt { width: 100%; flex: none; }
-  /* the Word template runs title and code together in one centred Calibri paragraph,
-     so title and SKU share a single clamped text block rather than taking a line each */
+  /* the Word template runs the name as one centred Calibri paragraph, clamped to
+     whatever lines the label has room for */
   .head { font-size: var(--fs); line-height: 1.15; overflow-wrap: anywhere;
           display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical;
           overflow: hidden; }
-  .title, .sku { display: inline; }
+  /* the title is the quiet part: a notch under the code, MRP and SKU, which are
+     what anyone actually reads off the label. The line box still comes from .head,
+     so fitTitleLines() keeps measuring the clamp correctly. */
+  .title { display: inline; font-size: .8em; }
   .meta { font-size: var(--fs); margin: 1px 0 2px; display: flex; justify-content: space-around; gap: 8px; }
-  /* the SKU trails the title, bold. Weight, not colour: a highlight would print as
-     flat grey on a mono laser or thermal printer */
-  .sku { font-weight: 700; letter-spacing: .02em; }
-  /* separator lives in CSS, so it is not part of the editable text and vanishes with the SKU */
-  .sku:not(:empty)::before { content: ' | '; font-weight: 400; letter-spacing: 0; }
+  /* the SKU gets its own centred line under the name, bold. Weight, not colour: a
+     highlight would print as flat grey on a mono laser or thermal printer. It sits
+     outside .head on purpose: inside, the title's line clamp cuts from the end, so a
+     long name would push the SKU out of the label entirely. */
+  .sku { display: block; font-size: var(--fs); line-height: 1.15;
+         font-weight: 700; letter-spacing: .02em; }
+  .sku:empty { display: none; }
   .label .bars { display: block; max-width: 100%; height: auto; }
 
   .warn { width: 210mm; max-width: 100%; margin: 0 auto var(--s2); padding: 11px 13px;
@@ -181,9 +187,10 @@
 
   /* ---- move mode: every part can be dragged anywhere inside its label ---- */
   #sheet.moving { user-select: none; }
-  #sheet.moving .head, #sheet.moving .code, #sheet.moving .mrp, #sheet.moving .bars {
+  #sheet.moving .head, #sheet.moving .sku, #sheet.moving .code,
+  #sheet.moving .mrp, #sheet.moving .bars {
          cursor: move; outline: 1px dashed transparent; outline-offset: 1px; }
-  #sheet.moving .head:hover, #sheet.moving .code:hover,
+  #sheet.moving .head:hover, #sheet.moving .sku:hover, #sheet.moving .code:hover,
   #sheet.moving .mrp:hover, #sheet.moving .bars:hover { outline-color: var(--accent); }
   #sheet.moving [contenteditable]:hover { background: none; }
 
@@ -239,8 +246,8 @@
     /* editing affordances are screen furniture: the paper must come out clean.
        The move-mode offsets are transforms, so they print exactly as placed. */
     [contenteditable]:hover, [contenteditable]:focus { background: none; outline: none; }
-    #sheet.moving .head, #sheet.moving .code, #sheet.moving .mrp, #sheet.moving .bars {
-      outline: none; cursor: auto; }
+    #sheet.moving .head, #sheet.moving .sku, #sheet.moving .code,
+    #sheet.moving .mrp, #sheet.moving .bars { outline: none; cursor: auto; }
   }
 </style>
 </head>
@@ -382,7 +389,7 @@ const PRESETS = {
            geom: { lw: 63.5, lh: 33.9, ml: 7.2, mt: 12.9, cg: 2.5, rg: 0 } },
   // straight from "40 Label Generator.doc" (Avery Zweckform Word merge template):
   // 4 x 10 tiling A4 edge to edge, 52.5 x 29.7mm cells, 3mm side padding, Calibri 7pt.
-  '40':  { cols: 4, qty: 40, bh: 30, diecut: true, pad: '0 3mm',
+  '40':  { cols: 4, qty: 40, bh: 30, diecut: true, pad: '0.6mm 3mm',
            geom: { lw: 52.5, lh: 29.7, ml: 0, mt: 0, cg: 0, rg: 0 } },
   // fixed label sizes in inches — cols/rows/qty are worked out from how many fit on A4
   '2x1': { inW: 2, inH: 1 },
@@ -627,9 +634,15 @@ function checkFit(cols, rows) {
 function setLabelText(el, title, sku) {
   const i = title.lastIndexOf('|');
   const code = sku || (i < 0 ? '' : title.slice(i + 1).trim());
-  // the "| fstool" tail belongs to the SKU line now, so strip it off the title
-  el.querySelector('.title').textContent =
-    code && i >= 0 ? title.slice(0, i).trim() : title;
+  // The SKU gets its own bold run, so take it off the END of the title, and only the
+  // SKU itself. Cutting at the last '|' threw away most of the name, because product
+  // names carry their own pipes ("Pack of 4 | Clear Edge Guards"). The separator is
+  // optional: names in the sheet end in the SKU both with one and without.
+  let name = title;
+  if (code && name.toLowerCase().endsWith(code.toLowerCase()))
+    name = name.slice(0, name.length - code.length).trim();
+  if (name.endsWith('|')) name = name.slice(0, -1).trim();   // CSS draws the separator
+  el.querySelector('.title').textContent = name;
   el.querySelector('.sku').textContent = code;
 }
 
@@ -721,8 +734,9 @@ function render() {
                    '<circle cx="4" cy="10" r="1.1"/><circle cx="8" cy="10" r="1.1"/>' +
                    '</g></svg></span>' +
                    '<div class="txt">' +
-                   '<div class="head"><span class="title" contenteditable="plaintext-only"></span>' +
-                   '<span class="sku" contenteditable="plaintext-only"></span></div>' +
+                   '<div class="head"><span class="title" contenteditable="plaintext-only">' +
+                   '</span></div>' +
+                   '<span class="sku" contenteditable="plaintext-only"></span>' +
                    '<div class="meta"><span class="code" contenteditable="plaintext-only"></span>' +
                    '<span class="mrp" contenteditable="plaintext-only"></span></div></div>' +
                    '<svg class="bars"></svg><div class="err"></div>';
@@ -749,7 +763,8 @@ function fitTitleLines(sheet) {
   const cs = getComputedStyle(el);
   const lineH = parseFloat(getComputedStyle(el.querySelector('.head')).lineHeight);
   const inner = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  const spare = inner - el.querySelector('.meta').offsetHeight - (+$('bh').value) - 2;
+  const spare = inner - el.querySelector('.meta').offsetHeight
+              - el.querySelector('.sku').offsetHeight - (+$('bh').value) - 2;
   sheet.style.setProperty('--lines', Math.max(1, Math.floor(spare / lineH)));
 }
 
@@ -795,22 +810,25 @@ function drawOne(el) {
 // the words in each label are its own. Move the code once and all 40 follow.
 // They are transforms, so the flow layout underneath is untouched and the barcode
 // goes on sizing itself to the space left.
-const PARTS = ['head', 'code', 'mrp', 'bars'];
-const PART_SEL = '.head, .code, .mrp, .bars';
+const PARTS = ['head', 'sku', 'code', 'mrp', 'bars'];
+const PART_SEL = '.head, .sku, .code, .mrp, .bars';
 const OFFSETS = {};
 // the barcode is the big one, so text placed over it must stay on top — otherwise it is
-// buried, invisible and impossible to grab again
-const ZORDER = { bars: 2, head: 3, mrp: 4, code: 5 };
+// buried, invisible and impossible to grab again. Below the grip's 5.
+const ZORDER = { bars: 1, head: 2, sku: 3, mrp: 3, code: 4 };
 
 function applyOffsets() {
   for (const key of PARTS) {
     const o = OFFSETS[key];
     for (const el of $('sheet').querySelectorAll('.' + key)) {
       el.style.transform = o ? 'translate(' + o[0] + 'px,' + o[1] + 'px)' : '';
-      // a transform does not change paint order, so a part moved over another would be
-      // hit-tested behind it and you would grab the wrong one. Raise what has been moved.
-      el.style.position = o ? 'relative' : '';
-      el.style.zIndex = o ? ZORDER[key] : '';
+      // A transform does not change paint order, so a part moved over another would be
+      // hit-tested behind it and you would grab the wrong one. Every part is stacked,
+      // not just the moved ones: stacking only what had moved made the first part you
+      // dragged a lid over the rest, and nothing underneath could be picked up again.
+      // position:relative with no offsets moves nothing, so the printed sheet is unchanged.
+      el.style.position = 'relative';
+      el.style.zIndex = ZORDER[key];
     }
   }
 }
@@ -827,7 +845,7 @@ function setMode() {
   for (const el of $('sheet').querySelectorAll('.title, .sku, .code, .mrp'))
     el.setAttribute('contenteditable', moving ? 'false' : 'plaintext-only');
   $('tiptext').textContent = moving
-    ? 'Drag the title, the code, the MRP or the barcode to place it anywhere in the label — every label follows.'
+    ? 'Drag the title, the SKU, the code, the MRP or the barcode to place it anywhere in the label — every label follows.'
     : 'Click any label to edit its text. Drag a label by the grip in its corner to move it on the sheet.';
 }
 
